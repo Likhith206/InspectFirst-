@@ -45,3 +45,11 @@ All architectural, data, and operational decisions are recorded here as dated en
   4. **Regime shifts:** Train production model from `2018-07-01` onward and retain pre-2018-07 data for historical feature warm-up and the drift replay experiment.
 - **Evidence:** `reports/eda/eda.md` shows routine fail rate shifted from **21.43%** pre-2018-07-01 (mean 3.02 violations, max 23) to **24.07%** post-2018-07-01 (mean 3.49 violations, max 40), and moved from **22.35%** in 2019 to **25.15%** in 2020 and **24.59%** in 2021.
 - **Consequences:** Single-food-code production training starts at `2018-07-01` while full historical records remain available for feature history and the 2017–2021 drift replay.
+
+---
+
+## 2026-12-11 — Phase 3: MLflow 3.18 Sklearn Serialization Format
+- **Context:** `mlflow.sklearn.log_model` in `mlflow==3.18.1` defaults to `skops` serialization, which failed during `inspectfirst train` with `UntrustedTypesFoundException: ['numpy.dtype']` on the `scikit-learn==1.10.0` `ColumnTransformer` + `LogisticRegression` pipeline.
+- **Decision:** Pass `serialization_format="cloudpickle"` to `mlflow.sklearn.log_model` for the `M1` comparison baseline while keeping `M2` (LightGBM) serialized natively via `mlflow.lightgbm.log_model` (`model.txt` in `artifacts/champion/`).
+- **Evidence:** After setting `serialization_format="cloudpickle"`, all four MLflow runs (`B0`, `B1`, `M1`, `M2`) logged cleanly to `http://localhost:5000` and `@challenger` v1 passed the promotion gate (`PR-AUC = 0.2909`, `+0.0461` over `B0`'s `0.2447`).
+- **Consequences:** Serving never loads `M1` or pickles—`artifacts/champion/` uses only LightGBM's text booster `model.txt` and JSON `calibrator.json`.

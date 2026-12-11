@@ -130,8 +130,15 @@ def train(
     ] = None,
 ) -> None:
     """Fit baselines and models, select on validation, log to MLflow, register @challenger."""
-    _ = load_config(config, override)
-    _not_implemented("train")
+    from inspectfirst.models.train import run_training
+
+    cfg = load_config(config, override)
+    summary = run_training(cfg)
+    typer.echo(
+        f"Trained and registered {summary['registered_model']} v{summary['challenger_version']} "
+        f"(@challenger). Valid PR-AUC M2={summary['valid_metrics']['M2']['pr_auc']:.4f} "
+        f"vs B0={summary['valid_metrics']['B0']['pr_auc']:.4f}"
+    )
 
 
 @app.command()
@@ -144,8 +151,17 @@ def evaluate(
     ] = None,
 ) -> None:
     """Compute test metrics, replay metrics, slices, and calibration plots."""
-    _ = load_config(config, override)
-    _not_implemented("evaluate")
+    from inspectfirst.models.evaluate import run_test_evaluation
+
+    cfg = load_config(config, override)
+    payload = run_test_evaluation(cfg)
+    b0_pr = payload["models"]["B0"]["pr_auc"]
+    m2_pr = payload["models"]["M2"]["pr_auc"]
+    gain = payload["comparison"]["lgbm_pr_auc_gain_over_b0"]
+    typer.echo(
+        f"Test evaluation complete: B0 PR-AUC={b0_pr:.4f}, M2 PR-AUC={m2_pr:.4f} "
+        f"(gain={gain:+.4f}, meets_bar={payload['comparison']['meets_promotion_bar']})"
+    )
 
 
 @app.command()
@@ -162,8 +178,16 @@ def promote(
     if force and not reason:
         typer.echo("Error: --force requires --reason.", err=True)
         raise typer.Exit(code=1)
-    _ = load_config(config)
-    _not_implemented("promote")
+    from inspectfirst.models.registry import promote_challenger
+
+    cfg = load_config(config)
+    report = promote_challenger(cfg, force=force, reason=reason)
+    typer.echo(
+        f"Promotion {'APPROVED' if report['promoted'] else 'REJECTED'} for "
+        f"v{report['challenger_version']} (gate_passed={report['gate_passed']})"
+    )
+    if not report["promoted"]:
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -173,8 +197,13 @@ def export(
     ] = None,
 ) -> None:
     """Export the @champion model and metadata into artifacts/champion/."""
-    _ = load_config(config)
-    _not_implemented("export")
+    from inspectfirst.models.export import export_champion
+
+    cfg = load_config(config)
+    res = export_champion(cfg)
+    typer.echo(
+        f"Exported @champion v{res['model_version']} to {res['output_dir']} ({res['size_mb']} MB)"
+    )
 
 
 @app.command()
