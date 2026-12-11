@@ -110,8 +110,14 @@ def features(
     ] = None,
 ) -> None:
     """Build point-in-time training features with labels and time-based splits."""
-    _ = load_config(config, override)
-    _not_implemented("features")
+    from inspectfirst.features.build import build_training_dataset
+
+    cfg = load_config(config, override)
+    meta = build_training_dataset(cfg)
+    typer.echo(
+        f"Features built in {meta['elapsed_seconds']}s: total={meta['total_rows']} "
+        f"(dropped_no_history={meta['dropped_no_prior_history']}) splits={meta['split_counts']}"
+    )
 
 
 @app.command()

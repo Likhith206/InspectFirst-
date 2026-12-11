@@ -36,3 +36,21 @@ Status: done
 - **Cleaning & Snapshot Identity (`src/inspectfirst/data/clean.py`, `ingest.py`)**: Deduplicated on `inspection_id` (latest pull wins), normalized text fields (`inspection_type_norm`, `facility_type_norm`, `city_norm`), flagged missing/zero licenses (`864` rows) and same `(license_, inspection_date, inspection_type_norm)` collisions (`2,781` rows), preserved `first_seen_at` across upserts, and computed a deterministic SHA-256 `snapshot_hash` over sorted key columns.
 - **Pandera Validation & Quarantine (`src/inspectfirst/data/schemas.py`, `validate.py`)**: Used `pandera.pandas` lazy validation to isolate invalid rows into `data/quarantine/pull_date=YYYY-MM-DD/rejected.parquet` with a `reason` column and enforce batch thresholds (`max_quarantine_rate = 0.02`, `min_rows_trailing_window = 300`). Verified that `inspectfirst validate --input tests/fixtures/corrupted_batch.parquet` rejects corrupted rows with exit code 1.
 - **Live Ingest & EDA (`scripts/eda.py`, `scripts/capture_fixture.py`)**: Full ingest pulled **319,710** rows matching API `count(*) = 319,710` (`0` duplicate `inspection_id`, `0` quarantined rows, `data_max_date = 2026-12-09`, `snapshot_hash = fc057c5ea1ec...`). Captured stratified 150-license fixture (`2,259` rows) in `tests/fixtures/inspections_sample.parquet` and generated `reports/eda/eda.md` + 5 charts.
+
+---
+
+## Phase 2: Features and leakage
+Status: done
+
+### Plan
+1. Define `FEATURES` (17 point-in-time features + dtypes) and `FeatureConfig` in `src/inspectfirst/features/build.py`.
+2. Implement `build_features(history, requests, cfg)` in DuckDB SQL using a strict `h.inspection_date < r.as_of_date` join, shared by both training and serving.
+3. Implement `compute_time_splits` and `build_training_dataset` to compute `base_fail_rate` and `facility_levels` strictly on the training window, drop zero-history routine rows, and save `data/features/training.parquet`.
+4. Wire `inspectfirst features` in `src/inspectfirst/cli.py`.
+5. Implement all 6 leakage tests in `tests/unit/test_leakage.py` plus hand-checked feature unit tests.
+6. Run `inspectfirst features` on the full dataset, verify runtime (< 5 min) and split counts, update README feature table and `PROGRESS.md`, and commit.
+
+### What was built and why
+- **Single DuckDB point-in-time builder (`src/inspectfirst/features/build.py`)**: Implemented `build_features(history, requests, cfg)` with an explicit strict join `h.insp_dt < r.as_of_dt` and `ARG_MAX(..., STRUCT_PACK(dt := h.insp_dt, id := h.inspection_id))` for deterministic latest-prior lookups. *Why:* one SQL query powers training, evaluation, shadow monitoring, replay, and live serving—eliminating train/serve skew by construction. *Interviewer question:* "Why use `<` instead of `<=` on `inspection_date`?" Answer: Socrata dates lack intra-day timestamps, so two inspections on the same day (or the target inspection itself) could leak target-day information unless same-day records are strictly excluded.
+- **Leakage-safe splits & category stability (`compute_time_splits`, `fit_feature_config`)**: Computed `data_end = 2026-11-25` (`data_max_date - 14d`), `test = 2025-11-01..2026-10-31` (6,660 rows, fail rate 21.85%), `valid = 2024-11-01..2025-10-31` (8,488 rows, fail rate 22.25%), and `train = 2018-07-01..2024-10-31` (44,277 rows, fail rate 24.74%). `base_fail_rate` (`0.24743`) and top 12 `facility_levels` were fit strictly on `train`, and `469` zero-history routine rows were dropped.
+- **Full runtime & test verification**: Full feature generation across 319,710 history rows and 59,425 target rows completed in ~7 seconds (well under the 5-minute budget). All 6 leakage tests (future poisoning, same-day exclusion, target exclusion, train/serve parity, split order, category stability) plus hand-checked arithmetic passed.
