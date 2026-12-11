@@ -44,9 +44,14 @@ def ingest(
     ] = None,
 ) -> None:
     """Pull inspection records from Socrata, write raw Parquet, and upsert processed table."""
-    _ = load_config(config)
-    _ = (full, trailing_days)
-    _not_implemented("ingest")
+    from inspectfirst.data.ingest import run_ingest
+
+    cfg = load_config(config)
+    manifest = run_ingest(cfg, full=full, trailing_days=trailing_days)
+    typer.echo(
+        f"Ingest complete: raw={manifest['raw_rows']} api_count={manifest['api_count']} "
+        f"processed={manifest['processed_rows']} quarantined={manifest['quarantined_rows']}"
+    )
 
 
 @app.command()
@@ -59,9 +64,20 @@ def validate(
     ] = None,
 ) -> None:
     """Validate the latest pull or a given file and quarantine invalid rows."""
-    _ = load_config(config)
-    _ = input_path
-    _not_implemented("validate")
+    from inspectfirst.data.validate import validate_file
+
+    cfg = load_config(config)
+    result = validate_file(cfg, input_path=input_path)
+    typer.echo(
+        f"Validation {'PASSED' if result.passed else 'FAILED'}: "
+        f"valid={result.valid_rows}/{result.total_rows} "
+        f"quarantined={result.quarantined_rows} ({result.quarantine_rate:.2%})"
+    )
+    if result.reasons_summary:
+        for reason, count in result.reasons_summary.items():
+            typer.echo(f"  - {reason}: {count}")
+    if not result.passed:
+        raise typer.Exit(code=1)
 
 
 @app.command()
@@ -71,8 +87,17 @@ def eda(
     ] = None,
 ) -> None:
     """Generate the exploratory data analysis report under reports/eda/."""
-    _ = load_config(config)
-    _not_implemented("eda")
+    import importlib.util
+
+    script_path = Path("scripts/eda.py")
+    spec = importlib.util.spec_from_file_location("inspectfirst_eda", script_path)
+    if spec is None or spec.loader is None:
+        raise FileNotFoundError(f"EDA script not found: {script_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    cfg = load_config(config)
+    eda_md = module.generate_eda_report(cfg)
+    typer.echo(f"EDA report written to {eda_md}")
 
 
 @app.command()

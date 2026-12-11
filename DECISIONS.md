@@ -17,3 +17,31 @@ All architectural, data, and operational decisions are recorded here as dated en
 - **Decision:** Pin Python 3.12 (`.python-version`) and lock the initial dependency tree via `uv sync --all-groups`: `mlflow==3.18.1`, `evidently==0.7.23`, `pandera==0.36.0`, `duckdb==2.0.1`, `lightgbm==4.7.0`, `scikit-learn==1.10.0`, `pandas==3.1.2`, `fastapi==0.167.0`, `typer==0.29.3`.
 - **Evidence:** Resolved and installed into `.venv` via `uv sync --all-groups` on 2026-12-11.
 - **Consequences:** Subsequent phases will target the exact APIs of MLflow 3.18 (`name="model"` and aliases), Evidently 0.7.23 (`Report([DataDriftPreset()]).run(...)`), and Pandera 0.36 (`import pandera.pandas as pa`).
+
+---
+
+## 2026-12-11 — Phase 1: Pandas 3.1.2 + Pandera 0.36.0 String & Datetime Coercion
+- **Context:** `pandas==3.1.2` defaults string columns to `StringDtype` (`str`) and timestamps to `datetime64[us]` rather than `object` and `datetime64[ns]`.
+- **Decision:** Define Pandera string columns (`results`, `risk`) as `pa.Column(str, ..., coerce=True)` and timestamp column (`inspection_date`) with `coerce=True` in `src/inspectfirst/data/schemas.py`, and use `.astype("string").fillna("")` in `compute_snapshot_hash`.
+- **Evidence:** Running Pandera validation against `micro_history` initially failed with `expected series 'results' to have type object, got str`, and `compute_snapshot_hash` hit `TypeError` on `pd.NA` in nullable `Int64`.
+- **Consequences:** Validation and hashing behave identically on `pandas==3.1.2` in-memory frames and Parquet round-trips.
+
+---
+
+## 2026-12-11 — Phase 1: System Fields Probe (`:created_at`) & Publication Lag Tracking
+- **Context:** Section 3 requires probing Socrata's `:created_at` and `:updated_at` to determine whether historical rows retain original creation timestamps or were reset by a dataset reload.
+- **Decision:** Rely on `first_seen_at` recorded by `inspectfirst ingest` rather than Socrata `:created_at` for publication lag tracking.
+- **Evidence:** `reports/validation/system_fields_probe.json` showed early 2010 rows all carry `:created_at = 2024-12-05T12:15:03.718Z` (`distinct_created_at = 4` across 40 head+tail rows), proving a bulk reload reset historical `:created_at` values on 2024-12-05.
+- **Consequences:** Incremental runs preserve `first_seen_at` per `inspection_id` in `data/processed/inspections.parquet` to measure publication lag accurately going forward.
+
+---
+
+## 2026-12-11 — Phase 1: Routine Mapping, Labels, Exclusions & Regime Shifts
+- **Context:** Phase 1 EDA across all 319,710 live Chicago inspections (2010-01-04 to 2026-12-09) must validate framing, exclusions, and regime-shift behavior around July 2018 and 2020.
+- **Decision:**
+  1. **Routine inspection:** `inspection_type_norm == "canvass"` (164,718 rows), strictly excluding `"canvass re-inspection"` (35,611 rows) and other follow-up/complaint types.
+  2. **Label:** `results == "Fail"` -> 1; `"Pass"` or `"Pass w/ Conditions"` -> 0. Non-outcome results (`Out of Business`, `No Entry`, `Not Ready`, `Business Not Located`) stay in history features and are excluded from labelled modelling targets.
+  3. **Exclusions:** 864 rows (0.27%) with missing or `<= 0` `license_` stay in processed data (`is_missing_or_zero_license=True`) and are excluded from modelling. 2,781 rows (0.87%) sharing `(license_, inspection_date, inspection_type_norm)` are flagged (`is_dup_license_date_type=True`).
+  4. **Regime shifts:** Train production model from `2018-07-01` onward and retain pre-2018-07 data for historical feature warm-up and the drift replay experiment.
+- **Evidence:** `reports/eda/eda.md` shows routine fail rate shifted from **21.43%** pre-2018-07-01 (mean 3.02 violations, max 23) to **24.07%** post-2018-07-01 (mean 3.49 violations, max 40), and moved from **22.35%** in 2019 to **25.15%** in 2020 and **24.59%** in 2021.
+- **Consequences:** Single-food-code production training starts at `2018-07-01` while full historical records remain available for feature history and the 2017–2021 drift replay.

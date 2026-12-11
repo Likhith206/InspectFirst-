@@ -17,3 +17,22 @@ Status: done
 - **Secret-safe logging (`src/inspectfirst/logs.py`)**: Configured centralized logging with `_SecretRedactingFilter` attached across root handlers so `SOCRATA_APP_TOKEN` is automatically masked even if accidentally formatted.
 - **Lazy-importing Typer CLI (`src/inspectfirst/cli.py`)**: Stubbed all 11 commands (`ingest`, `validate`, `eda`, `features`, `train`, `evaluate`, `promote`, `export`, `score`, `monitor`, `replay`) using `Annotated[..., typer.Option(...)]` (clean Ruff `B008` compliance) so `inspectfirst score` can run inside the serving image without importing training packages.
 - **Verification**: `uv sync --all-groups`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest --cov=inspectfirst` (7 passed, 89% coverage), and `uv run inspectfirst --help` all passed. (`make` is not yet installed in the WSL2 Ubuntu environment, so the underlying `uv` commands were run directly.)
+
+---
+
+## Phase 1: Ingestion, validation and EDA
+Status: done
+
+### Plan
+1. Probe `data.cityofchicago.org` (`columns.json`, `$select=count(*)`, and `$select=:*,*`) to verify current field names, computed region columns, and `:created_at` behavior.
+2. Implement `src/inspectfirst/data/socrata.py` (SODA 2.1 client with token header if set, paging, exponential backoff + jitter on 429/5xx, runtime schema assertion against `columns.json`, and `:created_at` probing).
+3. Implement `src/inspectfirst/data/clean.py` (deduplication, normalization, duplicate-license-date-type flagging, type casting) and `src/inspectfirst/data/ingest.py` (full and incremental upsert with `first_seen_at`, raw/processed Parquet, `snapshot_hash`).
+4. Implement `src/inspectfirst/data/schemas.py` and `src/inspectfirst/data/validate.py` (`pandera.pandas` schema, batch checks, quarantine Parquet with `reason`, `validate --input PATH`).
+5. Build `scripts/capture_fixture.py`, `tests/fixtures/corrupted_batch.parquet`, `tests/fixtures/micro_history.py`, and `scripts/eda.py` (`inspectfirst eda`), plus mocked unit tests.
+6. Run full ingest, validate, capture fixture, generate EDA report, update `DECISIONS.md` and `PROGRESS.md`, and commit.
+
+### What was built and why
+- **Socrata SODA 2.1 client (`src/inspectfirst/data/socrata.py`)**: Added schema assertion against `columns.json` (`SchemaMismatchError` if expected columns disappear), automatic detection of `:@computed_region_vrxf_vc4k` (`community_area`), deterministic `$order=inspection_id` paging, and exponential backoff + jitter on HTTP 429/5xx/timeouts. *Why:* upstream schema drift or transient portal timeouts should either fail loudly or recover safely without partial silent data loss. *Interviewer question:* "Why pull a 30-day trailing window on incremental runs instead of `inspection_id > max_id`?" Answer: municipal inspection records can be corrected or backdated after initial publication, so a trailing `inspection_date` upsert catches late edits and corrections.
+- **Cleaning & Snapshot Identity (`src/inspectfirst/data/clean.py`, `ingest.py`)**: Deduplicated on `inspection_id` (latest pull wins), normalized text fields (`inspection_type_norm`, `facility_type_norm`, `city_norm`), flagged missing/zero licenses (`864` rows) and same `(license_, inspection_date, inspection_type_norm)` collisions (`2,781` rows), preserved `first_seen_at` across upserts, and computed a deterministic SHA-256 `snapshot_hash` over sorted key columns.
+- **Pandera Validation & Quarantine (`src/inspectfirst/data/schemas.py`, `validate.py`)**: Used `pandera.pandas` lazy validation to isolate invalid rows into `data/quarantine/pull_date=YYYY-MM-DD/rejected.parquet` with a `reason` column and enforce batch thresholds (`max_quarantine_rate = 0.02`, `min_rows_trailing_window = 300`). Verified that `inspectfirst validate --input tests/fixtures/corrupted_batch.parquet` rejects corrupted rows with exit code 1.
+- **Live Ingest & EDA (`scripts/eda.py`, `scripts/capture_fixture.py`)**: Full ingest pulled **319,710** rows matching API `count(*) = 319,710` (`0` duplicate `inspection_id`, `0` quarantined rows, `data_max_date = 2026-12-09`, `snapshot_hash = fc057c5ea1ec...`). Captured stratified 150-license fixture (`2,259` rows) in `tests/fixtures/inspections_sample.parquet` and generated `reports/eda/eda.md` + 5 charts.

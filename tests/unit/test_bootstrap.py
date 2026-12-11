@@ -94,5 +94,5 @@ def test_cli_promote_force_requires_reason() -> None:
 def test_cli_stubbed_command_exits_cleanly() -> None:
     """Stubbed command exits with code 2 before implementation phases."""
     runner = CliRunner()
-    result = runner.invoke(app, ["eda"])
+    result = runner.invoke(app, ["replay"])
     assert result.exit_code == 2
