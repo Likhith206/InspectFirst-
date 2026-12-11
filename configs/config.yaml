@@ -1,0 +1,96 @@
+project:
+  name: inspectfirst
+  seed: 42
+
+paths:
+  data_dir: data
+  reports_dir: reports
+  artifacts_dir: artifacts
+  logs_dir: logs
+
+socrata:
+  domain: data.cityofchicago.org
+  dataset_id: 4ijn-s7e5
+  page_size: 50000
+  timeout_s: 60
+  max_retries: 6
+
+ingest:
+  trailing_days: 30
+
+validation:
+  max_quarantine_rate: 0.02
+  min_rows_trailing_window: 300
+  chicago_bbox:
+    lat: [41.60, 42.10]
+    lon: [-87.95, -87.50]
+
+labels:
+  routine_type: canvass
+  positive: [Fail]
+  negative: [Pass, Pass w/ Conditions]
+  label_settle_days: 14
+
+features:
+  smoothing_m: 5
+  top_facility_groups: 12
+  window_days: 365
+
+splits:
+  production_train_start: "2018-07-01"
+  validation_months: 12
+  test_months: 12
+
+models:
+  logreg_C: [0.01, 0.1, 1, 10]
+  lgbm_grid:
+    num_leaves: [15, 31, 63]
+    learning_rate: [0.03, 0.1]
+    min_child_samples: [50, 200]
+  early_stopping_rounds: 100
+  max_rounds: 2000
+
+evaluation:
+  top_fractions: [0.10, 0.20]
+  replay_window: month
+  replay_sensitivity_window_days: 14
+  slice_min_rows: 200
+
+promotion:
+  min_gain_over_b0_pr_auc: 0.02
+  pr_auc_tolerance: 0.005
+  brier_tolerance: 0.005
+  lift_tolerance: 0.05
+
+pool:
+  max_years_since_last: 3
+  min_days_since_routine: 60
+  exclude_latest_results: [Out of Business, Business Not Located]
+
+serving:
+  max_k: 500
+  max_explore: 0.5
+  stale_days_allowed: 30
+  cache_size: 64
+
+monitoring:
+  performance_window_days: 30
+  alerts:
+    data_stale_days: 10
+    quarantine_rate: 0.02
+    drift_share_warning: 0.3
+    score_psi_warning: 0.2
+    pr_auc_ratio_critical: 0.8
+    lift_top10_warning: 1.3
+
+replay:
+  train_start: "2013-01-01"
+  train_end: "2016-12-31"
+  valid_end: "2017-06-30"
+  score_start: "2017-07"
+  score_end: "2021-12"
+  retrain_lookback_months: 36
+
+mlflow:
+  experiment: inspectfirst
+  registered_model: inspectfirst

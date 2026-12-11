@@ -1,0 +1,17 @@
+# Small overrides merged on top of configs/config.yaml for CI smoke runs on fixtures
+splits:
+  production_train_start: "2018-07-01"
+  validation_months: 3
+  test_months: 3
+
+models:
+  logreg_C: [0.1, 1.0]
+  lgbm_grid:
+    num_leaves: [15]
+    learning_rate: [0.1]
+    min_child_samples: [20]
+  early_stopping_rounds: 20
+  max_rounds: 100
+
+evaluation:
+  slice_min_rows: 20
