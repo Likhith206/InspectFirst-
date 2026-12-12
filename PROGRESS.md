@@ -87,3 +87,31 @@ Status: done
 - **Candidate pool, exploration & reason codes (`pool.py`, `reasons.py`)**: Filtered eligible licenses in DuckDB (`max_years_since_last=3`, `min_days_since_routine=60`, excluding `Out of Business` and `Business Not Located`), computed point-in-time features via the shared `build_features`, added date-seeded uniform exploration (`round(k * explore)` slots) to mitigate inspection feedback loops, and generated 3 plain-English reason sentences from LightGBM `pred_contrib` values only for the `k` returned rows. *Interviewer question:* "How did you hit < 1s cold `/rank` latency across 319k historical rows?" Answer: `register_serving_tables` materializes `history_tbl` and `insp_tbl` once in DuckDB at FastAPI startup, avoiding repeated pandas-to-DuckDB serialization per request, while `RankLRUCache(64)` serves repeated `(date, k, explore)` queries in ~0.01s.
 - **FastAPI service & batch CLI (`app.py`, `schemas.py`, `batch.py`)**: Implemented `/health`, `/ready`, `/model-info`, `/rank`, and `/score` with Pydantic v2 schemas, `422` staleness/bounds checks, `404` unknown-license handling, and JSONL prediction logging (`logs/predictions.jsonl`). `inspectfirst score` shares `rank_pool` and writes `data/predictions/date=D/ranking.parquet`.
 - **Multi-stage Docker & Compose (`docker/Dockerfile`, `docker-compose.yml`)**: Built with `uv sync --frozen --no-dev` (serving-only deps), `libgomp1`, non-root `appuser`, and trimmed test/Arrow-Flight/unused SciPy artifacts to achieve **681 MB** disk usage (`165 MB` compressed content size, `< 700 MB` limit). Verified live container `/ready` (`200`), `/rank?date=2026-12-10&k=30` (`pool_size=13,166`, **0.94s cold / 0.01s warm**), `/score`, `predictions.jsonl`, and `make score`.
+
+---
+
+## Phase 5: Test hardening and CI/CD
+Status: done (local checks passed; GitHub Actions push pending repo URL)
+
+### Plan
+1. Add end-to-end fixture pipeline integration test (`tests/integration/test_pipeline.py`) covering features, train, evaluate, promote, and export in a temp directory with temporary SQLite MLflow.
+2. Add model gate test (`tests/unit/test_model_gate.py`) validating `artifacts/champion/metadata.json` schema, `FEATURES` parity, and `>= 0.02` test PR-AUC gain over B0.
+3. Harden unit test coverage across `reasons.py`, `app.py`, `socrata.py`, and `validate.py` to exceed 70% total coverage.
+4. Add `scripts/ci_smoke.py`, expand `.github/workflows/ci.yml` (lint, pytest `--cov-fail-under=70`, smoke pipeline, PR Docker build, model gate), and create `.github/workflows/cd.yml` (GHCR push).
+5. Verify all tests, smoke pipeline, and local leaky-join failure check (`<` -> `<=` fails `test_leakage.py`).
+
+### What was built and why
+- **End-to-end integration & gate tests (`test_pipeline.py`, `test_model_gate.py`)**: Tested the complete fixture pipeline (`features -> train -> evaluate -> promote -> export`) against a temporary SQLite MLflow store and verified the committed `artifacts/champion/metadata.json` matches `FEATURES` and beats `B0` test PR-AUC by `>= 0.02`. Total suite reached **37 passed** with **88.47% coverage** (exceeding the 70% CI gate).
+- **CI/CD workflows (`ci.yml`, `cd.yml`, `scripts/ci_smoke.py`)**: Configured CI to run Ruff, pytest with `--cov-fail-under=70`, the fixture smoke pipeline, explicit model gate check, and PR Docker build, and added CD to publish lowercase `ghcr.io/<owner>/inspectfirst` images on `main` and `v*` tags.
+- **Leakage trap check**: Temporarily mutated `h.insp_dt < r.as_of_dt` to `<=` in `src/inspectfirst/features/build.py` and confirmed `tests/unit/test_leakage.py` failed (`exit code 1` across `test_future_poisoning`, `test_same_day_exclusion`, and `test_target_exclusion`), then restored and re-verified green (`exit code 0`). *(GitHub Actions live verification pending public repository setup.)*
+
+---
+
+## Phase 6: Monitoring, replay and nightly
+Status: in_progress
+
+### Plan
+1. Implement `src/inspectfirst/monitor/` (`drift.py`, `performance.py`, `alerts.py`, `report.py`) with Evidently 0.7.x drift, 10-bin score PSI, delayed-label shadow evaluation, served-list follow-up, alerts (`--simulate-alert`, `$GITHUB_OUTPUT`), and `index.html`.
+2. Implement `src/inspectfirst/replay/run.py` comparing Policy A (frozen), Policy B (retrain-on-alert with promotion gate), and Policy C (monthly retrain) over 2017–2021.
+3. Implement `.github/workflows/nightly.yml` with cache, incremental ingest, score, monitor, `monitoring-data` branch commit, and `gh` issue deduplication.
+4. Wire `monitor` and `replay` into `cli.py`, run `make monitor` and `make replay`, calibrate alert thresholds in `DECISIONS.md` / `configs/config.yaml`, run `make lint test`, and commit.

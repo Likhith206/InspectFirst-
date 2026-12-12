@@ -163,3 +163,43 @@ def test_batch_score_writes_parquet(tmp_path: Path) -> None:
     assert len(df) <= 20
     assert {"license", "score", "rank", "selection", "reasons_json"}.issubset(df.columns)
     assert "exploration" in set(df["selection"])
+
+
+def test_reason_formatting_all_features_and_fallback() -> None:
+    """All feature formatters and negative-only contribution fallback return 3 clean reasons."""
+    from inspectfirst.serve.reasons import _format_feature_reason
+
+    row = pd.Series(
+        {
+            "days_since_last_inspection": np.nan,
+            "days_since_last_routine": np.nan,
+            "last_result": "other",
+            "prior_inspections": 1,
+            "prior_routine": 0,
+            "prior_fails": 1,
+            "prior_fail_rate_smoothed": 0.25,
+            "days_since_last_fail": np.nan,
+            "fails_365d": 0,
+            "complaints_365d": 2,
+            "reinspections_365d": 1,
+            "violations_last": np.nan,
+            "risk_level": 2,
+            "facility_group": "bakery",
+            "establishment_age_days": np.nan,
+            "month": 5,
+            "day_of_week": 4,
+        }
+    )
+    for feat in FEATURE_NAMES:
+        text = _format_feature_reason(feat, row[feat])
+        assert isinstance(text, str) and len(text) > 5
+
+    # Only 1 positive contribution -> remaining 2 filled from largest magnitude
+    contribs = np.full(len(FEATURE_NAMES), -0.05, dtype=float)
+    contribs[FEATURE_NAMES.index("complaints_365d")] = 0.15
+    contribs[FEATURE_NAMES.index("risk_level")] = -0.30
+    contribs[FEATURE_NAMES.index("facility_group")] = -0.20
+
+    reasons = top_reasons_for_row(row, contribs, top_n=3)
+    assert len(reasons) == 3
+    assert "2 complaints" in reasons[0]

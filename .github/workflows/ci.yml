@@ -7,7 +7,7 @@ on:
       - main
 
 jobs:
-  lint-and-test:
+  lint-test-smoke:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -18,6 +18,9 @@ jobs:
         with:
           enable-cache: true
 
+      - name: Install system OpenMP for LightGBM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
+
       - name: Install dependencies
         run: uv sync --frozen --all-groups
 
@@ -26,5 +29,29 @@ jobs:
           uv run ruff check .
           uv run ruff format --check .
 
-      - name: Run unit tests
-        run: uv run pytest --cov=inspectfirst --cov-report=term-missing
+      - name: Run unit, leakage, integration, and model gate tests (>=70% coverage)
+        run: uv run pytest --cov=inspectfirst --cov-fail-under=70 --cov-report=term-missing
+
+      - name: Run fixture smoke pipeline
+        run: uv run python scripts/ci_smoke.py
+
+      - name: Verify committed champion model gate explicitly
+        run: uv run pytest tests/unit/test_model_gate.py
+
+  docker-build-pr:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build serving Docker image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          load: false
