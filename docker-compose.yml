@@ -1,4 +1,22 @@
 services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: inspectfirst:local
+    container_name: inspectfirst-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data:ro
+      - ./logs:/app/logs
+    environment:
+      - MODEL_DIR=/app/artifacts/champion
+      - DATA_DIR=/app/data/processed
+      - LOG_DIR=/app/logs
+      - INSPECTFIRST_CONFIG=/app/configs/config.yaml
+    restart: unless-stopped
+
   mlflow:
     image: ghcr.io/mlflow/mlflow:v3.18.1
     container_name: inspectfirst-mlflow

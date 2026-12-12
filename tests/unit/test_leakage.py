@@ -14,6 +14,7 @@ from inspectfirst.features.build import (
     FeatureConfig,
     build_features,
     build_training_dataset,
+    register_history_table,
 )
 
 
@@ -142,6 +143,16 @@ def test_train_serve_parity(tmp_path: Path) -> None:
             train_feats[col], categories=serve_feats[col].cat.categories, ordered=False
         )
     pd.testing.assert_frame_equal(train_feats, serve_feats)
+
+    import duckdb
+
+    con = duckdb.connect(database=":memory:")
+    try:
+        register_history_table(con, history_df)
+        cached_serve_feats = build_features(history_df, requests, serve_cfg, con=con)
+    finally:
+        con.close()
+    pd.testing.assert_frame_equal(serve_feats, cached_serve_feats)
 
 
 def test_split_order(tmp_path: Path) -> None:

@@ -218,9 +218,14 @@ def score(
     ] = None,
 ) -> None:
     """Run batch risk ranking for the given date and write Parquet output."""
-    _ = load_config(config)
-    _ = (date, k, explore)
-    _not_implemented("score")
+    from inspectfirst.serve.batch import run_batch_score
+
+    cfg = load_config(config)
+    res = run_batch_score(cfg, date=date, k=k, explore=explore)
+    typer.echo(
+        f"Batch score complete for {res['date']}: ranked={res['returned']}/{res['pool_size']} "
+        f"-> {res['output_path']}"
+    )
 
 
 @app.command()

@@ -53,3 +53,13 @@ All architectural, data, and operational decisions are recorded here as dated en
 - **Decision:** Pass `serialization_format="cloudpickle"` to `mlflow.sklearn.log_model` for the `M1` comparison baseline while keeping `M2` (LightGBM) serialized natively via `mlflow.lightgbm.log_model` (`model.txt` in `artifacts/champion/`).
 - **Evidence:** After setting `serialization_format="cloudpickle"`, all four MLflow runs (`B0`, `B1`, `M1`, `M2`) logged cleanly to `http://localhost:5000` and `@challenger` v1 passed the promotion gate (`PR-AUC = 0.2909`, `+0.0461` over `B0`'s `0.2447`).
 - **Consequences:** Serving never loads `M1` or pickles—`artifacts/champion/` uses only LightGBM's text booster `model.txt` and JSON `calibrator.json`.
+
+---
+
+## 2026-12-12 — Phase 4: Materialized DuckDB Serving Tables & Docker Image Size Trim
+- **Context:** Initial cold `/rank` across 319,710 historical rows took 4.34s (exceeding the 2s target) due to repeated pandas-to-DuckDB registration, and the unpruned Docker serving image was 973 MB uncompressed (exceeding the 700 MB target).
+- **Decision:**
+  1. Materialize `history_tbl` and `insp_tbl` once in an in-memory DuckDB connection during FastAPI lifespan startup (`register_serving_tables`), keeping the exact `build_features` SQL query unchanged for train/serve parity.
+  2. Disable build-time bytecode compilation (`UV_COMPILE_BYTECODE=0`) and strip package `tests/`, `__pycache__/`, `pyarrow/include`, `*.a`, `libarrow_flight*`, and unused SciPy submodules in `docker/Dockerfile` while retaining `libarrow_substrait*` and `libarrow_s3*` required by `pyarrow`.
+- **Evidence:** Cold `/rank?date=2026-12-10&k=30` dropped from 4.34s to **0.94s** (0.01s warm LRU hit), and `inspectfirst:local` dropped from 973 MB to **681 MB** disk usage (165 MB content size) with `/ready` returning 200.
+- **Consequences:** Serving meets both the < 2s latency SLA and < 700 MB image budget while guaranteeing identical feature computation to offline training.

@@ -120,10 +120,34 @@ def _prepare_history(history: pd.DataFrame) -> pd.DataFrame:
     return h.loc[(h["license_"] > 0) & h["inspection_date"].notna()].reset_index(drop=True)
 
 
+def register_history_table(con: duckdb.DuckDBPyConnection, history: pd.DataFrame) -> None:
+    """Materialize a pre-parsed DuckDB `history_tbl` for fast repeated serving queries."""
+    hist_df = _prepare_history(history)
+    con.register("_raw_hist_df", hist_df)
+    con.execute(
+        """
+        CREATE OR REPLACE TABLE history_tbl AS
+        SELECT
+            inspection_id,
+            license_,
+            CAST(inspection_date AS DATE) AS inspection_date,
+            inspection_type_norm,
+            facility_type_norm,
+            results,
+            violations,
+            risk
+        FROM _raw_hist_df
+        """
+    )
+    con.unregister("_raw_hist_df")
+
+
 def build_features(
     history: pd.DataFrame,
     requests: pd.DataFrame,
     cfg: FeatureConfig,
+    *,
+    con: duckdb.DuckDBPyConnection | None = None,
 ) -> pd.DataFrame:
     """Compute point-in-time features for `requests` (`[license_, as_of_date]`).
 
@@ -148,12 +172,14 @@ def build_features(
     if getattr(req_df["as_of_date"].dt, "tz", None) is not None:
         req_df["as_of_date"] = req_df["as_of_date"].dt.tz_localize(None)
 
-    hist_df = _prepare_history(history)
-
-    con = duckdb.connect(database=":memory:")
+    own_con = con is None
+    db = duckdb.connect(database=":memory:") if own_con else con
+    assert db is not None
     try:
-        con.register("history_tbl", hist_df)
-        con.register("requests_tbl", req_df)
+        if own_con:
+            hist_df = _prepare_history(history)
+            db.register("history_tbl", hist_df)
+        db.register("requests_tbl", req_df)
 
         sql = """
         WITH req AS (
@@ -312,9 +338,12 @@ def build_features(
             float(cfg.base_fail_rate),
             float(cfg.smoothing_m),
         ]
-        out = con.execute(sql, params).df()
+        out = db.execute(sql, params).df()
     finally:
-        con.close()
+        if own_con:
+            db.close()
+        else:
+            db.unregister("requests_tbl")
 
     allowed_facilities = set(cfg.facility_levels) - {"other"}
     out["facility_group"] = out.pop("_facility_raw").map(
