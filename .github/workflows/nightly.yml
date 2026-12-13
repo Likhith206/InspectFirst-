@@ -9,6 +9,11 @@ on:
         description: "Override monitoring/scoring date (YYYY-MM-DD, defaults to UTC today)"
         required: false
         default: ""
+      simulate_alert:
+        description: "Emit a synthetic alert to test issue creation/deduplication"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -67,7 +72,11 @@ jobs:
         run: |
           TODAY="${{ steps.today.outputs.date }}"
           uv run inspectfirst score --date "$TODAY" --k 100 --explore 0.1
-          uv run inspectfirst monitor --date "$TODAY"
+          if [ "${{ inputs.simulate_alert }}" = "true" ]; then
+            uv run inspectfirst monitor --date "$TODAY" --simulate-alert
+          else
+            uv run inspectfirst monitor --date "$TODAY"
+          fi
           if [ ! -f "reports/monitoring/${TODAY}/top_k.csv" ] && [ -f "data/predictions/date=${TODAY}/ranking.parquet" ]; then
             mkdir -p "reports/monitoring/${TODAY}"
             uv run python -c "import pandas as pd; pd.read_parquet('data/predictions/date=${TODAY}/ranking.parquet').to_csv('reports/monitoring/${TODAY}/top_k.csv', index=False)"
