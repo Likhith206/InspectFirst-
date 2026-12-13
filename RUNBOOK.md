@@ -87,8 +87,8 @@ uv run inspectfirst monitor --date "$(date -u +%Y-%m-%d)" --simulate-alert
 ### Warning Alerts
 
 #### `drift_share_warning`
-- **Config key & threshold:** `monitoring.alerts.drift_share_warning: 0.3` (share of features flagged as drifted by Evidently `DataDriftPreset` > `30%`).
-- **Meaning:** More than `30%` of point-in-time features in recent routine inspections (or today's candidate pool) shifted distribution relative to `artifacts/champion/reference_sample.parquet`.
+- **Config key & threshold:** `monitoring.alerts.drift_share_warning: 0.8` (share of features flagged as drifted by Evidently `DataDriftPreset` > `80%`, calibrated from `0.3` on the 2017–2021 replay in `DECISIONS.md`).
+- **Meaning:** More than `80%` of point-in-time features in recent routine inspections (or today's candidate pool) shifted distribution relative to `artifacts/champion/reference_sample.parquet`.
 - **Likely causes:**
   1. Seasonal shift (`month`), inspection backlog catch-up (`days_since_last_routine`), or post-policy change in `violations_last`.
   2. Changes in candidate facility mix (`facility_group`, `risk_level`).
