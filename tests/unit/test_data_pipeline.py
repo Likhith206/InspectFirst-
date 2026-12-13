@@ -9,7 +9,6 @@ from unittest.mock import MagicMock
 import pandas as pd
 import pytest
 import requests
-from tests.fixtures.micro_history import make_micro_history
 from typer.testing import CliRunner
 
 from inspectfirst.cli import app
@@ -18,6 +17,7 @@ from inspectfirst.data.clean import clean_inspections, compute_snapshot_hash, no
 from inspectfirst.data.ingest import run_ingest
 from inspectfirst.data.socrata import EXPECTED_FIELDS, SchemaMismatchError, SocrataClient
 from inspectfirst.data.validate import validate_dataframe
+from tests.fixtures.micro_history import make_micro_history
 
 
 class _FakeResponse:

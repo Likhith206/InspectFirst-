@@ -7,13 +7,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from tests.fixtures.micro_history import make_micro_history
 
 from inspectfirst.config import PoolConfig, Settings
 from inspectfirst.features.build import FEATURE_NAMES
 from inspectfirst.serve.batch import run_batch_score
 from inspectfirst.serve.pool import RankLRUCache, get_candidate_pool
 from inspectfirst.serve.reasons import top_reasons_for_row
+from tests.fixtures.micro_history import make_micro_history
 
 
 def test_candidate_pool_filters_recent_routine_and_closed() -> None:

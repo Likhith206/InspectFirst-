@@ -52,6 +52,9 @@ src = ["src", "tests", "scripts"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["inspectfirst", "tests"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

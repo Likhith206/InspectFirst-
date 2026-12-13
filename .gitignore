@@ -17,12 +17,12 @@ dist/
 build/
 
 # Pipeline outputs & runtime artifacts
-data/
-logs/
-mlflow/
-mlruns/
-reports/*
-!reports/.gitkeep
+/data/
+/logs/
+/mlflow/
+/mlruns/
+/reports/*
+!/reports/.gitkeep
 
 # OS / IDE
 .DS_Store

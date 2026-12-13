@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from tests.fixtures.micro_history import make_micro_history
 
 from inspectfirst.config import load_config
 from inspectfirst.features.build import (
@@ -16,6 +15,7 @@ from inspectfirst.features.build import (
     build_training_dataset,
     register_history_table,
 )
+from tests.fixtures.micro_history import make_micro_history
 
 
 def _base_feature_cfg() -> FeatureConfig:
