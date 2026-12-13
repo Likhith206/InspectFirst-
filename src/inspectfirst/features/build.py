@@ -289,7 +289,7 @@ def build_features(
             FROM req r
             LEFT JOIN hist h
               ON h.license_ = r.license_
-             AND h.insp_dt < r.as_of_dt
+             AND h.insp_dt <= r.as_of_dt
             GROUP BY r._req_idx, r.as_of_dt
         )
         SELECT
