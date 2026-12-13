@@ -91,7 +91,7 @@ Status: done
 ---
 
 ## Phase 5: Test hardening and CI/CD
-Status: done (local checks passed; GitHub Actions push pending repo URL)
+Status: done
 
 ### Plan
 1. Add end-to-end fixture pipeline integration test (`tests/integration/test_pipeline.py`) covering features, train, evaluate, promote, and export in a temp directory with temporary SQLite MLflow.
@@ -103,12 +103,12 @@ Status: done (local checks passed; GitHub Actions push pending repo URL)
 ### What was built and why
 - **End-to-end integration & gate tests (`test_pipeline.py`, `test_model_gate.py`)**: Tested the complete fixture pipeline (`features -> train -> evaluate -> promote -> export`) against a temporary SQLite MLflow store and verified the committed `artifacts/champion/metadata.json` matches `FEATURES` and beats `B0` test PR-AUC by `>= 0.02`. Total suite reached **37 passed** with **88.47% coverage** (exceeding the 70% CI gate).
 - **CI/CD workflows (`ci.yml`, `cd.yml`, `scripts/ci_smoke.py`)**: Configured CI to run Ruff, pytest with `--cov-fail-under=70`, the fixture smoke pipeline, explicit model gate check, and PR Docker build, and added CD to publish lowercase `ghcr.io/<owner>/inspectfirst` images on `main` and `v*` tags.
-- **Leakage trap check**: Temporarily mutated `h.insp_dt < r.as_of_dt` to `<=` in `src/inspectfirst/features/build.py` and confirmed `tests/unit/test_leakage.py` failed (`exit code 1` across `test_future_poisoning`, `test_same_day_exclusion`, and `test_target_exclusion`), then restored and re-verified green (`exit code 0`). *(GitHub Actions live verification pending public repository setup.)*
+- **Leakage trap & live CI/CD verification**: Verified `h.insp_dt < r.as_of_dt` -> `<=` locally and on GitHub Actions (`PR #1` on temporary branch `test/leaky-join`, CI run `49096110910`, which failed specifically in `tests/unit/test_leakage.py::test_future_poisoning`, `test_same_day_exclusion`, `test_target_exclusion`, and `test_replay.py`; PR #1 was then closed and `test/leaky-join` deleted). On `main`, CI run `49095790456` passed all checks and CD run `49095790514` pushed `ghcr.io/likhith206/inspectfirst:latest` and `ghcr.io/likhith206/inspectfirst:sha-e8f3f90` (`sha256:0a38e38c2b6195d445cd70f82e18faa6abce106559a9812ff7236cf3470fbeff`).
 
 ---
 
 ## Phase 6: Monitoring, replay and nightly
-Status: done (local verification complete; GitHub nightly workflow pending repo push)
+Status: done
 
 ### Plan
 1. Implement `src/inspectfirst/monitor/` (`drift.py`, `performance.py`, `alerts.py`, `report.py`) with Evidently 0.7.x drift, 10-bin score PSI, delayed-label shadow evaluation, served-list follow-up, alerts (`--simulate-alert`, `$GITHUB_OUTPUT`), and `index.html`.
@@ -119,7 +119,7 @@ Status: done (local verification complete; GitHub nightly workflow pending repo 
 ### What was built and why
 - **Monitoring (`src/inspectfirst/monitor/`)**: Implemented Evidently 0.7.23 `DataDriftPreset` drift reports (`drift_recent.html`, `drift_pool.html`), 10-quantile-bin score PSI (`compute_score_psi`), delayed-label shadow evaluation (`[D - settle - 30d, D - settle]` scored with `@champion` vs `B0`), bias-labeled 60-day served-list follow-up, alert evaluation (`--simulate-alert`, `$GITHUB_OUTPUT`), `history.csv`, `top_k.csv`, and static `index.html` + `trend.png`. Live run on `2026-12-10` achieved `shadow_pr_auc = 0.3997` (vs `B0 = 0.2731`), `score_psi = 0.075`, `0` critical alerts, and `1` warning (`drift_share = 0.824`).
 - **2017–2021 Drift Replay & Threshold Calibration (`src/inspectfirst/replay/run.py`)**: Trained `R0` (`2013–2016` train, `2017-01..06` valid) and evaluated 54 months (`2017-07..2021-12`). Calibrated `drift_share_warning` from `0.3` to `0.8` in `configs/config.yaml` and `DECISIONS.md` after observing baseline single-month drift share of `0.53–0.71` vs multi-year reference; under calibrated thresholds, `A_frozen` logged `32` alerts (score PSI `0.1649`, PR-AUC `0.3270`, Lift@10% `1.68x`), while `B_retrain_on_alert` triggered `19` retrains (`9` promotions), cut alerts to `23`, cut mean score PSI to `0.0921`, and improved Lift@10% to `1.71x`. Honestly observed that the July 2018 transition produced only a modest PR-AUC dip (`-0.0185`) while COVID-19 (`>= 2020-03`) drove the sharpest drop in monthly volume (`637 -> 485`) and surge in score PSI (`0.143 -> 0.229`).
-- **Nightly Workflow (`.github/workflows/nightly.yml`)**: Configured `17 1 * * *` UTC schedule + `workflow_dispatch`, `actions/cache` for `data/processed/`, incremental ingest + validate + score + monitor, `monitoring-data` branch commit via worktree, and `gh` issue deduplication by rule under `monitoring-alert`. *(Live `workflow_dispatch` + issue creation verification pending GitHub repo.)*
+- **Nightly Workflow (`.github/workflows/nightly.yml`)**: Configured `17 1 * * *` UTC schedule + `workflow_dispatch` (with `simulate_alert` boolean input), `actions/cache` for `data/processed/`, incremental ingest + validate + score + monitor, `monitoring-data` branch commit via worktree, and `gh` issue deduplication by rule under `monitoring-alert`. Verified live via `workflow_dispatch` (`simulate_alert=true`) on runs `49096306124` (cold ingest, `7m2s`) and `49097121329` (cached ingest, `1m14s`): both succeeded, `monitoring-data` received commits (`00a625abc5fe6454922712308d8894e18fe3a920`), and repeated triggers commented on existing issues `#2` (`drift_share_warning`) and `#3` (`simulated_alert`) rather than opening duplicates.
 
 ---
 
@@ -135,4 +135,4 @@ Status: done
 ### What was built and why
 - **Automated Results Rendering (`scripts/render_results.py`)**: Reads `reports/metrics/{test_metrics.json, slices.csv, feature_importance.csv}`, `artifacts/champion/metadata.json`, and `reports/replay/{replay_metrics.csv, replay_alerts.csv, replay_summary.md}` to render the entire `<!-- RESULTS:START --> ... <!-- RESULTS:END -->` block in `README.md`, with `--check` mode for drift-free doc verification. *Why:* guarantees every number in documentation comes straight from pipeline outputs rather than manual transcription.
 - **Documentation Suite (`README.md`, `MODEL_CARD.md`, `RUNBOOK.md`)**: Documented how InspectFirst answers all five Kannan, Shapiro & Bilgic (2019) critiques, full ethical/selective-label/feedback-loop disclosures, slice fairness (`0` flagged slices >= 200 rows), calibrated alert playbooks (`drift_share_warning = 0.8`), rollback procedures, token rotation, and GitHub Actions scheduling caveats.
-- **Final Verification**: `make lint`, `uv run python scripts/render_results.py --check`, and `make test` (`49` tests passing, `90%` coverage) passed cleanly on the final committed tree. *(GitHub Actions remote execution awaits pushing to a public GitHub repo with `SOCRATA_APP_TOKEN` secret.)*
+- **Final Verification**: `make lint`, `uv run python scripts/render_results.py --check`, `make test` (`49` tests passing, `90%` coverage), and live GitHub Actions (`CI`, `CD`, `Nightly`, and leaky-PR check) all verified cleanly against `https://github.com/Likhith206/InspectFirst-.git`.
