@@ -108,10 +108,15 @@ Status: done (local checks passed; GitHub Actions push pending repo URL)
 ---
 
 ## Phase 6: Monitoring, replay and nightly
-Status: in_progress
+Status: done (local verification complete; GitHub nightly workflow pending repo push)
 
 ### Plan
 1. Implement `src/inspectfirst/monitor/` (`drift.py`, `performance.py`, `alerts.py`, `report.py`) with Evidently 0.7.x drift, 10-bin score PSI, delayed-label shadow evaluation, served-list follow-up, alerts (`--simulate-alert`, `$GITHUB_OUTPUT`), and `index.html`.
 2. Implement `src/inspectfirst/replay/run.py` comparing Policy A (frozen), Policy B (retrain-on-alert with promotion gate), and Policy C (monthly retrain) over 2017–2021.
 3. Implement `.github/workflows/nightly.yml` with cache, incremental ingest, score, monitor, `monitoring-data` branch commit, and `gh` issue deduplication.
 4. Wire `monitor` and `replay` into `cli.py`, run `make monitor` and `make replay`, calibrate alert thresholds in `DECISIONS.md` / `configs/config.yaml`, run `make lint test`, and commit.
+
+### What was built and why
+- **Monitoring (`src/inspectfirst/monitor/`)**: Implemented Evidently 0.7.23 `DataDriftPreset` drift reports (`drift_recent.html`, `drift_pool.html`), 10-quantile-bin score PSI (`compute_score_psi`), delayed-label shadow evaluation (`[D - settle - 30d, D - settle]` scored with `@champion` vs `B0`), bias-labeled 60-day served-list follow-up, alert evaluation (`--simulate-alert`, `$GITHUB_OUTPUT`), `history.csv`, `top_k.csv`, and static `index.html` + `trend.png`. Live run on `2026-12-10` achieved `shadow_pr_auc = 0.3997` (vs `B0 = 0.2731`), `score_psi = 0.075`, `0` critical alerts, and `1` warning (`drift_share = 0.824`).
+- **2017–2021 Drift Replay & Threshold Calibration (`src/inspectfirst/replay/run.py`)**: Trained `R0` (`2013–2016` train, `2017-01..06` valid) and evaluated 54 months (`2017-07..2021-12`). Calibrated `drift_share_warning` from `0.3` to `0.8` in `configs/config.yaml` and `DECISIONS.md` after observing baseline single-month drift share of `0.53–0.71` vs multi-year reference; under calibrated thresholds, `A_frozen` logged `32` alerts (score PSI `0.1649`, PR-AUC `0.3270`, Lift@10% `1.68x`), while `B_retrain_on_alert` triggered `19` retrains (`9` promotions), cut alerts to `23`, cut mean score PSI to `0.0921`, and improved Lift@10% to `1.71x`. Honestly observed that the July 2018 transition produced only a modest PR-AUC dip (`-0.0185`) while COVID-19 (`>= 2020-03`) drove the sharpest drop in monthly volume (`637 -> 485`) and surge in score PSI (`0.143 -> 0.229`).
+- **Nightly Workflow (`.github/workflows/nightly.yml`)**: Configured `17 1 * * *` UTC schedule + `workflow_dispatch`, `actions/cache` for `data/processed/`, incremental ingest + validate + score + monitor, `monitoring-data` branch commit via worktree, and `gh` issue deduplication by rule under `monitoring-alert`. *(Live `workflow_dispatch` + issue creation verification pending GitHub repo.)*

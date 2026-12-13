@@ -1,0 +1,209 @@
+name: Nightly Monitoring
+
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Override monitoring/scoring date (YYYY-MM-DD, defaults to UTC today)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install system OpenMP for LightGBM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Determine target UTC date
+        id: today
+        run: |
+          if [ -n "${{ inputs.date }}" ]; then
+            TARGET_DATE="${{ inputs.date }}"
+          else
+            TARGET_DATE=$(date -u +%Y-%m-%d)
+          fi
+          echo "date=${TARGET_DATE}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore processed data cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: data/processed/
+          key: ${{ runner.os }}-processed-${{ steps.today.outputs.date }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-processed-
+
+      - name: Ingest and validate inspection data
+        env:
+          SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
+        run: |
+          if [ -f "data/processed/inspections.parquet" ]; then
+            uv run inspectfirst ingest
+          else
+            uv run inspectfirst ingest --full
+          fi
+          uv run inspectfirst validate
+
+      - name: Score candidate pool and run monitoring
+        id: monitor
+        run: |
+          TODAY="${{ steps.today.outputs.date }}"
+          uv run inspectfirst score --date "$TODAY" --k 100 --explore 0.1
+          uv run inspectfirst monitor --date "$TODAY"
+          if [ ! -f "reports/monitoring/${TODAY}/top_k.csv" ] && [ -f "data/predictions/date=${TODAY}/ranking.parquet" ]; then
+            mkdir -p "reports/monitoring/${TODAY}"
+            uv run python -c "import pandas as pd; pd.read_parquet('data/predictions/date=${TODAY}/ranking.parquet').to_csv('reports/monitoring/${TODAY}/top_k.csv', index=False)"
+          fi
+
+      - name: Upload monitoring report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitoring-${{ steps.today.outputs.date }}
+          path: reports/monitoring/${{ steps.today.outputs.date }}/
+          if-no-files-found: warn
+
+      - name: Commit monitoring history and top-k to monitoring-data branch
+        run: |
+          TODAY="${{ steps.today.outputs.date }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git ls-remote --exit-code --heads origin monitoring-data >/dev/null 2>&1; then
+            EMPTY_TREE=$(git hash-object -t tree /dev/null)
+            INIT_COMMIT=$(git commit-tree "$EMPTY_TREE" -m "chore(monitoring): initialize monitoring-data branch")
+            git push origin "$INIT_COMMIT:refs/heads/monitoring-data"
+          fi
+
+          git fetch origin monitoring-data
+          TMP_WT=$(mktemp -d)
+          trap 'git worktree remove --force "$TMP_WT" >/dev/null 2>&1 || rm -rf "$TMP_WT"' EXIT
+          git worktree add "$TMP_WT" -B monitoring-data origin/monitoring-data
+
+          mkdir -p "$TMP_WT/reports/monitoring/${TODAY}"
+          if [ -f "reports/monitoring/history.csv" ]; then
+            cp "reports/monitoring/history.csv" "$TMP_WT/reports/monitoring/history.csv"
+          fi
+          if [ -f "reports/monitoring/${TODAY}/top_k.csv" ]; then
+            cp "reports/monitoring/${TODAY}/top_k.csv" "$TMP_WT/reports/monitoring/${TODAY}/top_k.csv"
+          fi
+
+          git -C "$TMP_WT" add -f reports/monitoring/history.csv "reports/monitoring/${TODAY}/top_k.csv" 2>/dev/null || true
+          if ! git -C "$TMP_WT" diff --cached --quiet; then
+            git -C "$TMP_WT" commit -m "chore(monitoring): nightly outputs for ${TODAY}"
+            git -C "$TMP_WT" push origin monitoring-data
+          else
+            echo "No changes to commit to monitoring-data."
+          fi
+
+      - name: Open or update GitHub alert issues
+        if: steps.monitor.outputs.alerts > 0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TODAY="${{ steps.today.outputs.date }}"
+          ALERTS_FILE="reports/monitoring/${TODAY}/alerts.json"
+          if [ ! -f "$ALERTS_FILE" ]; then
+            echo "alerts.json not found at $ALERTS_FILE; skipping issue creation."
+            exit 0
+          fi
+
+          gh label create monitoring-alert \
+            --description "Automated InspectFirst monitoring alert" \
+            --color "d93f0b" \
+            --force || true
+
+          OPEN_ISSUES_FILE=$(mktemp)
+          trap 'rm -f "$OPEN_ISSUES_FILE"' EXIT
+          gh issue list --label monitoring-alert --state open --limit 100 --json number,title > "$OPEN_ISSUES_FILE"
+
+          uv run python - "$TODAY" "$ALERTS_FILE" "$OPEN_ISSUES_FILE" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          today, alerts_path, open_issues_path = sys.argv[1:4]
+          raw = json.loads(Path(alerts_path).read_text(encoding="utf-8"))
+          alerts = raw if isinstance(raw, list) else raw.get("alerts", [])
+          open_issues = json.loads(Path(open_issues_path).read_text(encoding="utf-8"))
+
+          run_url = (
+              f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
+              f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/"
+              f"{os.environ.get('GITHUB_RUN_ID', '')}"
+          )
+
+          for alert in alerts:
+              rule = str(alert.get("rule", "unknown"))
+              severity = str(alert.get("severity", "warning"))
+              value = alert.get("value")
+              threshold = alert.get("threshold")
+              message = str(alert.get("message", ""))
+
+              body = (
+                  f"### InspectFirst Monitoring Alert ({today})\n\n"
+                  f"- **Rule:** `{rule}`\n"
+                  f"- **Severity:** `{severity}`\n"
+                  f"- **Observed value:** `{value}`\n"
+                  f"- **Threshold:** `{threshold}`\n"
+                  f"- **Message:** {message}\n"
+                  f"- **Workflow run:** {run_url}\n\n"
+                  f"See `RUNBOOK.md` for triage and remediation steps."
+              )
+
+              matching = next(
+                  (iss for iss in open_issues if rule in str(iss.get("title", ""))),
+                  None,
+              )
+              if matching is not None:
+                  subprocess.run(
+                      ["gh", "issue", "comment", str(matching["number"]), "--body", body],
+                      check=True,
+                  )
+              else:
+                  title = f"[monitoring-alert] {rule} ({severity})"
+                  res = subprocess.run(
+                      [
+                          "gh",
+                          "issue",
+                          "create",
+                          "--title",
+                          title,
+                          "--label",
+                          "monitoring-alert",
+                          "--body",
+                          body,
+                      ],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  issue_url = res.stdout.strip()
+                  issue_num = issue_url.rstrip("/").split("/")[-1]
+                  open_issues.append({"number": issue_num, "title": title})
+          PY
+
+      - name: Save processed data cache
+        uses: actions/cache/save@v4
+        with:
+          path: data/processed/
+          key: ${{ runner.os }}-processed-${{ steps.today.outputs.date }}-${{ github.run_id }}

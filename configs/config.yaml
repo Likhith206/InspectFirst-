@@ -78,7 +78,7 @@ monitoring:
   alerts:
     data_stale_days: 10
     quarantine_rate: 0.02
-    drift_share_warning: 0.3
+    drift_share_warning: 0.8
     score_psi_warning: 0.2
     pr_auc_ratio_critical: 0.8
     lift_top10_warning: 1.3

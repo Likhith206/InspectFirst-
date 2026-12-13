@@ -242,9 +242,17 @@ def monitor(
     ] = None,
 ) -> None:
     """Run data health, drift, and delayed-label performance monitoring."""
-    _ = load_config(config)
-    _ = (date, simulate_alert)
-    _not_implemented("monitor")
+    from inspectfirst.monitor.report import run_monitoring
+
+    cfg = load_config(config)
+    summary = run_monitoring(cfg, date=date, simulate_alert=simulate_alert)
+    drift_info = summary["drift"]
+    typer.echo(
+        f"Monitoring complete for {summary['date']}: "
+        f"alerts={summary['alert_count']} (critical={summary['critical_count']}, "
+        f"warning={summary['warning_count']}), drift_share={drift_info['drift_share']:.3f}, "
+        f"score_psi={drift_info['score_psi']:.3f}"
+    )
 
 
 @app.command()
@@ -254,8 +262,14 @@ def replay(
     ] = None,
 ) -> None:
     """Run historical drift replay experiment comparing frozen vs retrain-on-alert."""
-    _ = load_config(config)
-    _not_implemented("replay")
+    from inspectfirst.replay.run import run_replay
+
+    cfg = load_config(config)
+    res = run_replay(cfg)
+    typer.echo(
+        f"Replay complete: months={res.get('n_months', 'N/A')}, "
+        f"report={res.get('report_html', 'reports/replay/replay_report.html')}"
+    )
 
 
 if __name__ == "__main__":

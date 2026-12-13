@@ -141,7 +141,7 @@ class AlertsConfig(BaseModel):
 
     data_stale_days: int = 10
     quarantine_rate: float = 0.02
-    drift_share_warning: float = 0.3
+    drift_share_warning: float = 0.8
     score_psi_warning: float = 0.2
     pr_auc_ratio_critical: float = 0.8
     lift_top10_warning: float = 1.3

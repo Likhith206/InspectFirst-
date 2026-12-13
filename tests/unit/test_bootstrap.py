@@ -91,8 +91,9 @@ def test_cli_promote_force_requires_reason() -> None:
     assert "--force requires --reason" in result.output
 
 
-def test_cli_stubbed_command_exits_cleanly() -> None:
-    """Stubbed command exits with code 2 before implementation phases."""
+def test_cli_subcommands_expose_help() -> None:
+    """Every implemented CLI subcommand exposes its --help cleanly."""
     runner = CliRunner()
-    result = runner.invoke(app, ["replay"])
-    assert result.exit_code == 2
+    for cmd in EXPECTED_COMMANDS:
+        result = runner.invoke(app, [cmd, "--help"])
+        assert result.exit_code == 0, f"{cmd} --help failed: {result.output}"

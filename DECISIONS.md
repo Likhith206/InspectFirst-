@@ -63,3 +63,27 @@ All architectural, data, and operational decisions are recorded here as dated en
   2. Disable build-time bytecode compilation (`UV_COMPILE_BYTECODE=0`) and strip package `tests/`, `__pycache__/`, `pyarrow/include`, `*.a`, `libarrow_flight*`, and unused SciPy submodules in `docker/Dockerfile` while retaining `libarrow_substrait*` and `libarrow_s3*` required by `pyarrow`.
 - **Evidence:** Cold `/rank?date=2026-12-10&k=30` dropped from 4.34s to **0.94s** (0.01s warm LRU hit), and `inspectfirst:local` dropped from 973 MB to **681 MB** disk usage (165 MB content size) with `/ready` returning 200.
 - **Consequences:** Serving meets both the < 2s latency SLA and < 700 MB image budget while guaranteeing identical feature computation to offline training.
+
+---
+
+## 2026-12-12 — Phase 6: Pandas 3.1.2 Compatibility Shim for Evidently 0.7.23
+- **Context:** `evidently==0.7.23` (`evidently/legacy/tests/data_integrity_tests.py`) imports `pandas.core.dtypes.common.infer_dtype_from_object`, which was removed in `pandas==3.1.2`.
+- **Decision:** Alias `pandas.core.dtypes.common.infer_dtype_from_object = pd.api.types.infer_dtype` when absent right before importing `evidently` inside `src/inspectfirst/monitor/drift.py` and `src/inspectfirst/replay/run.py`, and skip all-null feature columns when computing drift.
+- **Evidence:** All 7 monitoring unit tests and all 5 replay unit tests (plus the full 54-month 2017–2021 replay) executed Evidently `Report([DataDriftPreset()]).run(current_df, reference_df)` cleanly without downgrade or extra dependencies.
+- **Consequences:** Monitoring and replay remain pinned to Evidently 0.7.23 and Pandas 3.1.2 without changing the Section 4 stack.
+
+---
+
+## 2026-12-12 — Phase 6: Delayed-Label Shadow Evaluation Design
+- **Context:** Routine inspection outcomes arrive with publication and operational lag; evaluating predictions made today requires waiting weeks for ground-truth outcomes.
+- **Decision:** Evaluate champion and `B0` in shadow mode on settled routine inspections dated `[D - label_settle_days - performance_window_days, D - label_settle_days]` using strict point-in-time `build_features` as of each inspection's own date, alongside an informational (explicitly bias-labeled) 60-day served-list follow-up check.
+- **Evidence:** Section 13 items 4–5 of `PROMPT.md` specify this delayed-label shadow window to measure ongoing model performance free of CDPH scheduling selection bias.
+- **Consequences:** Daily monitoring detects genuine model degradation (`pr_auc_ratio_critical`, `two_consecutive_b0_losses`, `lift_top10_warning`) within ~14–44 days without waiting for live served-list feedback loops.
+
+---
+
+## 2026-12-12 — Phase 6: Alert Threshold Calibration on 2017–2021 Replay
+- **Context:** Starting alert thresholds (`drift_share_warning=0.3`, `score_psi_warning=0.2`, `pr_auc_ratio_critical=0.8`, `lift_top10_warning=1.3`) were evaluated across 54 monthly windows (`2017-07` to `2021-12`) in `inspectfirst replay`.
+- **Decision:** Raise `monitoring.alerts.drift_share_warning` from `0.3` to `0.8`, and retain `score_psi_warning: 0.2`, `pr_auc_ratio_critical: 0.8`, `lift_top10_warning: 1.3`, `data_stale_days: 10`, and `quarantine_rate: 0.02`.
+- **Evidence:** Under `drift_share_warning=0.3`, `drift_share_warning` fired on 54/54 months for `A_frozen` (mean drift share `0.642` pre-2018-07, `0.682` in `2018-07..2020-02`, `0.738` >= `2020-03`) because single-month slices naturally differ from a multi-year training reference on `month`, `establishment_age_days`, and `prior_inspections`. Raising `drift_share_warning` to `0.8` drops `drift_share_warning` alerts from 54/54 to 6/54 on `A_frozen` (catching `2019-12`: `0.941`, `2020-09..12`: `0.824–0.882`, `2021-11..12`: `0.882–0.941`), while `B_retrain_on_alert` retrains selectively (19 retrains, 9 promotions, 23 total alerts vs 32 frozen, cutting mean score PSI from `0.1649` to `0.0921`). Meanwhile `score_psi_warning=0.2` stayed quiet in normal 2017–2018 months and fired 19 times on frozen `R0` (mostly 2019–2020 COVID shift) vs 6 times under `B_retrain_on_alert`.
+- **Consequences:** `B_retrain_on_alert` triggers selectively on genuine score/performance/extreme-covariate shifts rather than every month.

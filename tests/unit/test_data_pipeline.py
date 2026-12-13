@@ -181,13 +181,31 @@ def test_validate_quarantines_corrupted_rows(tmp_path: Path) -> None:
     assert Path(result.report_path).exists()
 
 
-def test_validate_cli_rejects_corrupted_batch_fixture() -> None:
+def test_validate_cli_rejects_corrupted_batch_fixture(tmp_path: Path) -> None:
     """CLI `inspectfirst validate --input tests/fixtures/corrupted_batch.parquet` exits non-zero."""
     fixture_path = Path("tests/fixtures/corrupted_batch.parquet")
     if not fixture_path.exists():
         pytest.skip("corrupted_batch.parquet fixture not yet generated")
+    import yaml
+
+    tmp_cfg = tmp_path / "cfg.yaml"
+    tmp_cfg.write_text(
+        yaml.safe_dump(
+            {
+                "paths": {
+                    "data_dir": str(tmp_path / "data"),
+                    "reports_dir": str(tmp_path / "reports"),
+                    "artifacts_dir": str(tmp_path / "artifacts"),
+                    "logs_dir": str(tmp_path / "logs"),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     runner = CliRunner()
-    result = runner.invoke(app, ["validate", "--input", str(fixture_path)])
+    result = runner.invoke(
+        app, ["validate", "--input", str(fixture_path), "--config", str(tmp_cfg)]
+    )
     assert result.exit_code != 0
     assert "FAILED" in result.output
 
