@@ -1,2 +1,2 @@
 date,freshness_days,rows_first_seen_7d,quarantine_rate,schema_changed,drift_share,pool_drift_share,score_psi,pool_score_psi,mean_score,shadow_n_rows,shadow_base_fail_rate,shadow_pr_auc,shadow_lift_at_10,shadow_brier_score,b0_pr_auc,b0_lift_at_10,champion_beats_b0,alerts_count,critical_alerts_count,warning_alerts_count,served_licenses,served_inspected_share,served_fail_rate
-2026-12-27,3,172,0.0,False,0.823529,0.882353,0.155343,0.115624,0.204602,269,0.267658,0.434244,2.075617,0.184073,0.316955,1.24537,True,1,0,1,0,0.0,
+2026-12-28,4,122,0.0,False,0.941176,0.882353,0.153877,0.097109,0.206006,276,0.25,0.413141,2.142857,0.174429,0.290765,1.142857,True,1,0,1,0,0.0,
